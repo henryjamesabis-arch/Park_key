@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: parkkeys }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Unit + API tests (SQLite)
+        working-directory: backend
+        run: pytest -q
+      - name: SQL scripts load into a real PostgreSQL
+        env: { PGPASSWORD: postgres }
+        working-directory: backend
+        run: |
+          psql -h localhost -U postgres -d parkkeys -v ON_ERROR_STOP=1 -f sql/01_schema.sql
+          psql -h localhost -U postgres -d parkkeys -v ON_ERROR_STOP=1 -f sql/02_views_functions_triggers.sql
+          psql -h localhost -U postgres -d parkkeys -v ON_ERROR_STOP=1 -f sql/03_security_roles.sql
+          psql -h localhost -U postgres -d parkkeys -f sql/04_transactions_demo.sql
+          psql -h localhost -U postgres -d parkkeys -v ON_ERROR_STOP=1 -f sql/06_queries_showcase.sql
+      - name: API against PostgreSQL (smoke)
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/parkkeys
+          SECRET_KEY: ci-secret-ci-secret-ci-secret-ci-secret
+          DEMO_MODE: "true"
+          ADMIN_PASSWORD: Admin12345
+          BCRYPT_ROUNDS: "4"
+        run: |
+          uvicorn app.main:app --port 8000 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+          python tools/smoke_test.py http://127.0.0.1:8000
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - working-directory: frontend
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
