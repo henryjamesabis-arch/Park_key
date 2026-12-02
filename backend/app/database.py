@@ -47,7 +47,7 @@ def init_db() -> None:
         # see docs/DATABASE.md.
         with engine.begin() as conn:
             for name in ("01_schema.sql", "02_views_functions_triggers.sql"):
-                conn.exec_driver_sql((SQL_DIR / name).read_text(encoding="utf-8"))
+                conn.exec_driver_sql((SQL_DIR / name).read_text(encoding="utf-8").replace("%", "%%"))
     else:
         Base.metadata.create_all(engine)
 
